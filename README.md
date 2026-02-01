@@ -56,6 +56,10 @@ Install dependencies:
 # Ensure torch >= 2.4.0
 pip install -r requirements.txt
 ```
+Optional: install 4-bit quantization support (requires CUDA):
+```sh
+pip install bitsandbytes
+```
 Install [`flash_attn`](https://github.com/Dao-AILab/flash-attention):
 ```sh
 pip install flash-attn --no-build-isolation
@@ -98,6 +102,11 @@ Alternatively, you can run inference without control actions:
 ``` sh
 torchrun --nproc_per_node=8 generate.py --task i2v-A14B --size 480*832 --ckpt_dir lingbot-world-base-cam --image examples/00/image.jpg --dit_fsdp --t5_fsdp --ulysses_size 8 --frame_num 161 --prompt "The video presents a soaring journey through a fantasy jungle. The wind whips past the rider's blue hands gripping the reins, causing the leather straps to vibrate. The ancient gothic castle approaches steadily, its stone details becoming clearer against the backdrop of floating islands and distant waterfalls."
 ```
+To reduce GPU memory, you can enable 4-bit quantization:
+```sh
+torchrun --nproc_per_node=1 generate.py --task i2v-A14B --size 480*832 --ckpt_dir lingbot-world-base-cam --image examples/00/image.jpg --frame_num 161 --quantization 4bit --prompt "The video presents a soaring journey through a fantasy jungle. The wind whips past the rider's blue hands gripping the reins, causing the leather straps to vibrate. The ancient gothic castle approaches steadily, its stone details becoming clearer against the backdrop of floating islands and distant waterfalls."
+```
+Note: 4-bit quantization is incompatible with DiT FSDP and disables CPU offload.
 Tips:
 If you have sufficient CUDA memory, you may increase the `frame_num` parameter to a value such as 961 to generate a one-minute video at 16 FPS. Otherwise if the CUDA memory is not sufficient, you may use ``--t5_cpu`` to decrease the memory usage.
 

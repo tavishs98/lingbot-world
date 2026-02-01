@@ -190,6 +190,12 @@ def _parse_args():
         action="store_true",
         default=False,
         help="Whether to convert model paramerters dtype.")
+    parser.add_argument(
+        "--quantization",
+        type=str,
+        default="none",
+        choices=["none", "4bit"],
+        help="Enable model weight quantization (requires bitsandbytes).")
     
     args = parser.parse_args()
     _validate_args(args)
@@ -220,6 +226,11 @@ def generate(args):
         args.offload_model = False if world_size > 1 else True
         logging.info(
             f"offload_model is not specified, set to {args.offload_model}.")
+    if args.quantization == "4bit" and args.offload_model:
+        logging.info(
+            "4-bit quantization does not support CPU offload; disabling offload_model."
+        )
+        args.offload_model = False
     if world_size > 1:
         torch.cuda.set_device(local_rank)
         dist.init_process_group(
@@ -238,6 +249,9 @@ def generate(args):
     if args.ulysses_size > 1:
         assert args.ulysses_size == world_size, f"The number of ulysses_size should be equal to the world size."
         init_distributed_group()
+
+    if args.quantization == "4bit":
+        assert not args.dit_fsdp, "4-bit quantization is not supported with DiT FSDP."
 
     cfg = WAN_CONFIGS[args.task]
     if args.ulysses_size > 1:
@@ -281,6 +295,7 @@ def generate(args):
         use_sp=(args.ulysses_size > 1),
         t5_cpu=args.t5_cpu,
         convert_model_dtype=args.convert_model_dtype,
+        quantization=args.quantization,
     )
     logging.info("Generating video ...")
     video = wan_i2v.generate(

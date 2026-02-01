@@ -50,6 +50,7 @@ class WanI2V:
         t5_cpu=False,
         init_on_cpu=True,
         convert_model_dtype=False,
+        quantization="none",
     ):
         r"""
         Initializes the image-to-video generation model components.
@@ -76,18 +77,25 @@ class WanI2V:
             convert_model_dtype (`bool`, *optional*, defaults to False):
                 Convert DiT model parameters dtype to 'config.param_dtype'.
                 Only works without FSDP.
+            quantization (`str`, *optional*, defaults to "none"):
+                Enable model weight quantization. Set to "4bit" to enable 4-bit quantization.
         """
         self.device = torch.device(f"cuda:{device_id}")
         self.config = config
         self.rank = rank
         self.t5_cpu = t5_cpu
         self.init_on_cpu = init_on_cpu
+        self.quantization = quantization
 
         self.num_train_timesteps = config.num_train_timesteps
         self.boundary = config.boundary
         self.param_dtype = config.param_dtype
 
         if t5_fsdp or dit_fsdp or use_sp:
+            self.init_on_cpu = False
+        self.quantization_config = self._build_quantization_config(
+            self.quantization)
+        if self.quantization_config is not None:
             self.init_on_cpu = False
 
         shard_fn = partial(shard_model, device_id=device_id)
@@ -108,22 +116,32 @@ class WanI2V:
 
         logging.info(f"Creating WanModel from {checkpoint_dir}")
         self.low_noise_model = WanModel.from_pretrained(
-            checkpoint_dir, subfolder=config.low_noise_checkpoint, torch_dtype=torch.bfloat16)
+            checkpoint_dir,
+            subfolder=config.low_noise_checkpoint,
+            torch_dtype=torch.bfloat16,
+            quantization_config=self.quantization_config,
+        )
         self.low_noise_model = self._configure_model(
             model=self.low_noise_model,
             use_sp=use_sp,
             dit_fsdp=dit_fsdp,
             shard_fn=shard_fn,
-            convert_model_dtype=convert_model_dtype)
+            convert_model_dtype=convert_model_dtype,
+            quantized=self.quantization_config is not None)
 
         self.high_noise_model = WanModel.from_pretrained(
-            checkpoint_dir, subfolder=config.high_noise_checkpoint, torch_dtype=torch.bfloat16)
+            checkpoint_dir,
+            subfolder=config.high_noise_checkpoint,
+            torch_dtype=torch.bfloat16,
+            quantization_config=self.quantization_config,
+        )
         self.high_noise_model = self._configure_model(
             model=self.high_noise_model,
             use_sp=use_sp,
             dit_fsdp=dit_fsdp,
             shard_fn=shard_fn,
-            convert_model_dtype=convert_model_dtype)
+            convert_model_dtype=convert_model_dtype,
+            quantized=self.quantization_config is not None)
         if use_sp:
             self.sp_size = get_world_size()
         else:
@@ -131,8 +149,27 @@ class WanI2V:
 
         self.sample_neg_prompt = config.sample_neg_prompt
 
+    def _build_quantization_config(self, quantization):
+        if quantization is None or quantization == "none":
+            return None
+        if quantization == "4bit":
+            try:
+                from transformers import BitsAndBytesConfig
+            except ImportError as exc:
+                raise ImportError(
+                    "4-bit quantization requires bitsandbytes. Install it with "
+                    "`pip install bitsandbytes`."
+                ) from exc
+            return BitsAndBytesConfig(
+                load_in_4bit=True,
+                bnb_4bit_use_double_quant=True,
+                bnb_4bit_quant_type="nf4",
+                bnb_4bit_compute_dtype=self.param_dtype,
+            )
+        raise ValueError(f"Unsupported quantization mode: {quantization}")
+
     def _configure_model(self, model, use_sp, dit_fsdp, shard_fn,
-                         convert_model_dtype):
+                         convert_model_dtype, quantized=False):
         """
         Configures a model object. This includes setting evaluation modes,
         applying distributed parallel strategy, and handling device placement.
@@ -149,6 +186,8 @@ class WanI2V:
             convert_model_dtype (`bool`):
                 Convert DiT model parameters dtype to 'config.param_dtype'.
                 Only works without FSDP.
+            quantized (`bool`):
+                Whether the model was loaded with quantization.
 
         Returns:
             torch.nn.Module:
@@ -168,8 +207,11 @@ class WanI2V:
         if dit_fsdp:
             model = shard_fn(model)
         else:
-            if convert_model_dtype:
+            if convert_model_dtype and not quantized:
                 model.to(self.param_dtype)
+            elif convert_model_dtype and quantized:
+                logging.info(
+                    "Skipping convert_model_dtype for 4-bit quantized model.")
             if not self.init_on_cpu:
                 model.to(self.device)
 
