@@ -16,13 +16,13 @@ from ...distributed.sequence_parallel import (
     get_rank,
     get_world_size,
 )
+from ..attention import attention
 from ..model import (
     Head,
     WanAttentionBlock,
     WanLayerNorm,
     WanModel,
     WanSelfAttention,
-    flash_attention,
     rope_params,
     sinusoidal_embedding_1d,
 )
@@ -167,7 +167,7 @@ class WanS2VSelfAttention(WanSelfAttention):
 
         q, k, v = qkv_fn(x)
 
-        x = flash_attention(
+        x = attention(
             q=rope_apply(q, grid_sizes, freqs),
             k=rope_apply(k, grid_sizes, freqs),
             v=v,
