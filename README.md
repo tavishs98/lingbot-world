@@ -60,7 +60,7 @@ Optional: install 4-bit quantization support (requires CUDA):
 ```sh
 pip install bitsandbytes
 ```
-Install [`flash_attn`](https://github.com/Dao-AILab/flash-attention):
+Optional: install [`flash_attn`](https://github.com/Dao-AILab/flash-attention) for faster attention (otherwise PyTorch SDPA is used):
 ```sh
 pip install flash-attn --no-build-isolation
 ```
